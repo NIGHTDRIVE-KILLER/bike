@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Moto X3M Pro</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #1e88e5; font-family: -apple-system, Helvetica, Arial, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hud {
+    position: absolute; top: 8px; left: 0; width: 100%;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 0 12px; color: #fff; font-weight: bold; font-size: 15px;
+    text-shadow: 1px 1px 3px rgba(0,0,0,0.75); pointer-events: none;
+  }
+  .hud-pill { background: rgba(0,0,0,0.38); padding: 5px 11px; border-radius: 14px; pointer-events: auto; }
+  #lvlBtn { background: #ff6d00; color: #fff; border: none; font-weight: bold; font-size: 13px; padding: 4px 10px; border-radius: 10px; }
+  #controls {
+    position: absolute; bottom: 10px; left: 0; width: 100%;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    padding: 0 12px; pointer-events: none;
+  }
+  .pad-group { display: flex; gap: 8px; align-items: center; pointer-events: auto; }
+  .btn {
+    width: 58px; height: 58px; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.24); border: 2px solid rgba(255, 255, 255, 0.8);
+    color: #fff; font-size: 11px; font-weight: bold; text-align: center; line-height: 1.15;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 3px 6px rgba(0,0,0,0.35);
+  }
+  .btn.jump-btn {
+    width: 64px; height: 64px;
+    background: rgba(118, 255, 3, 0.32);
+    border-color: #b2ff59;
+    margin-bottom: 10px;
+  }
+  .btn:active, .btn.active { background: rgba(255, 109, 0, 0.85); transform: scale(0.93); }
+  .btn.jump-btn:active, .btn.jump-btn.active { background: rgba(118, 255, 3, 0.85); color: #111; }
+  #overlay {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.74); color: #fff; display: none;
+    flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px;
+  }
+  #overlay h1 { font-size: 32px; color: #ffeb3b; margin-bottom: 8px; }
+  #overlay p { font-size: 17px; margin-bottom: 18px; }
+  .menu-row { display: flex; gap: 12px; }
+  .action-btn { padding: 11px 22px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; background: #ff6d00; color: #fff; }
+  .action-btn.green { background: #4caf50; }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div class="hud-pill"><button id="lvlBtn">LVL 1: BEACH</button></div>
+  <div class="hud-pill">TIME: <span id="timer">0.0</span>s | FLIPS: <span id="flips">0</span></div>
+</div>
+
+<canvas id="game"></canvas>
+
+<div id="controls">
+  <div class="pad-group">
+    <div class="btn" id="btnLeft">BACK<br>FLIP</div>
+    <div class="btn" id="btnRight">FRONT<br>FLIP</div>
+  </div>
+  <div class="pad-group">
+    <div class="btn jump-btn" id="btnJump">JUMP</div>
+    <div class="btn" id="btnBrake">BRAKE</div>
+    <div class="btn" id="btnGas">GAS</div>
+  </div>
+</div>
+
+<div id="overlay">
+  <h1 id="statusTitle">CRASHED!</h1>
+  <p id="statusSub">Tap below to try again</p>
+  <div class="menu-row">
+    <button class="action-btn" id="restartBtn">RETRY</button>
+    <button class="action-btn green" id="nextBtn" style="display:none;">NEXT LEVEL</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var timerEl = document.getElementById('timer');
+  var flipsEl = document.getElementById('flips');
+  var lvlBtn = document.getElementById('lvlBtn');
+  var overlay = document.getElementById('overlay');
+  var statusTitle = document.getElementById('statusTitle');
+  var statusSub = document.getElementById('statusSub');
+  var restartBtn = document.getElementById('restartBtn');
+  var nextBtn = document.getElementById('nextBtn');
+
+  function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  var input = { gas: false, brake: false, left: false, right: false, jump: false };
+  var jumpBuffer = 0;
+
+  function triggerJump() {
+    input.jump = true;
+    jumpBuffer = 0.14;
+  }
+
+  function bindBtn(id, key, isJump) {
+    var el = document.getElementById(id);
+    function onStart(e) {
+      e.preventDefault();
+      if (isJump) triggerJump();
+      else input[key] = true;
+      el.classList.add('active');
+    }
+    function onEnd(e) {
+      e.preventDefault();
+      input[key] = false;
+      el.classList.remove('active');
+    }
+    el.addEventListener('touchstart', onStart, false);
+    el.addEventListener('touchend', onEnd, false);
+    el.addEventListener('touchcancel', onEnd, false);
+    el.addEventListener('mousedown', onStart, false);
+    el.addEventListener('mouseup', onEnd, false);
+    el.addEventListener('mouseleave', onEnd, false);
+  }
+
+  bindBtn('btnGas', 'gas', false);
+  bindBtn('btnBrake', 'brake', false);
+  bindBtn('btnLeft', 'left', false);
+  bindBtn('btnRight', 'right', false);
+  bindBtn('btnJump', 'jump', true);
+
+  window.addEventListener('keydown', function(e) {
+    if (e.keyCode === 38 || e.keyCode === 87) input.gas = true;
+    if (e.keyCode === 40 || e.keyCode === 83) input.brake = true;
+    if (e.keyCode === 37 || e.keyCode === 65) input.left = true;
+    if (e.keyCode === 39 || e.keyCode === 68) input.right = true;
+    if (e.keyCode === 32 || e.keyCode === 73) {
+      if (!input.jump) triggerJump();
+      input.jump = true;
+    }
+  });
+  window.addEventListener('keyup', function(e) {
+    if (e.keyCode === 38 || e.keyCode === 87) input.gas = false;
+    if (e.keyCode === 40 || e.keyCode === 83) input.brake = false;
+    if (e.keyCode === 37 || e.keyCode === 65) input.left = false;
+    if (e.keyCode === 39 || e.keyCode === 68) input.right = false;
+    if (e.keyCode === 32 || e.keyCode === 73) input.jump = false;
+  });
+
+  var LEVELS = [
+    {
+      name: "LVL 1: BEACH",
+      skyTop: "#1599e8", skyBot: "#9be3ff",
+      groundFill: "#deb887", groundTop: "#f4c459",
+      track: [
+        {x:-200,y:250}, {x:0,y:250}, {x:360,y:250},
+        {x:580,y:150}, {x:760,y:290}, {x:1120,y:290},
+        {x:1380,y:130}, {x:1500,y:130},
+        {x:1760,y:280}, {x:2150,y:280},
+        {x:2420,y:105},  {x:2820,y:270},
+        {x:3200,y:270}, {x:3460,y:140}, {x:3850,y:260}, {x:4400,y:260}
+      ],
+      boosts: [ {x: 420, y: 225, angle: -0.42}, {x: 2220, y: 255, angle: -0.58} ],
+      elevators: [],
+      barrels: [ {x: 1000, y: 290}, {x: 2050, y: 280}, {x: 3100, y: 270} ],
+      crushers: [ {x: 1900, baseY: 140, range: 110, speed: 2.8, phase: 0} ],
+      finishX: 4200
+    },
+    {
+      name: "LVL 2: CANYON",
+      skyTop: "#e65100", skyBot: "#ffb74d",
+      groundFill: "#5d4037", groundTop: "#8d6e63",
+      track: [
+        {x:-200,y:230}, {x:0,y:230}, {x:350,y:230},
+        {x:600,y:110},
+        {x:620,y:650}, {x:940,y:650},
+        {x:960,y:240}, {x:1350,y:240},
+        {x:1620,y:350}, {x:1950,y:350},
+        {x:2250,y:140},
+        {x:2270,y:650}, {x:2680,y:650},
+        {x:2700,y:250}, {x:3150,y:250},
+        {x:3420,y:120}, {x:3850,y:250}, {x:4400,y:250}
+      ],
+      boosts: [ {x: 440, y: 195, angle: -0.45}, {x: 2080, y: 260, angle: -0.62} ],
+      elevators: [
+        {x: 780, baseY: 240, w: 150, amp: 85, speed: 2.2, phase: 0},
+        {x: 2480, baseY: 240, w: 170, amp: 95, speed: 2.6, phase: 1.5}
+      ],
+      barrels: [ {x: 1250, y: 240}, {x: 3020, y: 250} ],
+      crushers: [
+        {x: 1780, baseY: 210, range: 115, speed: 3.4, phase: 0.5},
+        {x: 3650, baseY: 110, range: 115, speed: 3.8, phase: 2.0}
+      ],
+      finishX: 4220
+    },
+    {
+      name: "LVL 3: VOLCANO",
+      skyTop: "#212121", skyBot: "#b71c1c",
+      groundFill: "#263238", groundTop: "#ff5722",
+      track: [
+        {x:-200,y:250}, {x:0,y:250}, {x:320,y:250},
+        {x:580,y:95},
+        {x:600,y:700}, {x:1080,y:700},
+        {x:1100,y:260}, {x:1480,y:260},
+        {x:1720,y:120}, {x:1960,y:290}, {x:2320,y:290},
+        {x:2580,y:105},
+        {x:2600,y:700}, {x:3080,y:700},
+        {x:3100,y:250}, {x:3550,y:250},
+        {x:3820,y:110}, {x:4250,y:250}, {x:4750,y:250}
+      ],
+      boosts: [
+        {x: 410, y: 205, angle: -0.52},
+        {x: 1550, y: 220, angle: -0.52},
+        {x: 2420, y: 225, angle: -0.60}
+      ],
+      elevators: [
+        {x: 840, baseY: 230, w: 160, amp: 90, speed: 2.8, phase: 0},
+        {x: 2840, baseY: 220, w: 160, amp: 100, speed: 3.1, phase: 1.2}
+      ],
+      barrels: [ {x: 1360, y: 260}, {x: 2200, y: 290}, {x: 3420, y: 250} ],
+      crushers: [
+        {x: 2080, baseY: 150, range: 115, speed: 4.0, phase: 0},
+        {x: 3300, baseY: 110, range: 115, speed: 4.2, phase: 1.5}
+      ],
+      finishX: 4550
+    }
+  ];
+
+  var currentLevelIdx = 0;
+  var lvl, bike, gameOver, timeElapsed, flipCount, airRotation, jumpCooldown, lastTime;
+  var particles = [];
+  var popups = [];
+
+  function spawnParticles(x, y, color, count, speed) {
+    for (var i = 0; i < count; i++) {
+      var a = Math.random() * Math.PI * 2;
+      var s = (0.3 + Math.random() * 0.7) * speed;
+      particles.push({
+        x: x, y: y,
+        vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40,
+        life: 0.45 + Math.random() * 0.35, maxLife: 0.8,
+        color: color, size: 3 + Math.random() * 4
+      });
+    }
+  }
+
+  function addPopup(x, y, text, color) {
+    popups.push({ x: x, y: y, text: text, color: color, life: 1.1 });
+  }
+
+  function resetGame() {
+    lvl = LEVELS[currentLevelIdx];
+    lvlBtn.textContent = lvl.name;
+
+    lvl.activeBarrels = lvl.barrels.map(function(b) { return {x: b.x, y: b.y, exploded: false}; });
+    lvl.activeElevators = lvl.elevators.map(function(e) { return {x: e.x, baseY: e.baseY, y: e.baseY, w: e.w, amp: e.amp, speed: e.speed, phase: e.phase}; });
+    lvl.activeCrushers = lvl.crushers.map(function(c) { return {x: c.x, baseY: c.baseY, y: c.baseY, range: c.range, speed: c.speed, phase: c.phase}; });
+
+    bike = {
+      x: 130, y: 175,
+      vx: 0, vy: 0,
+      angle: 0, vAngle: 0,
+      wheelAngle: 0,
+      rearComp: 0, rearVel: 0,
+      frontComp: 0, frontVel: 0,
+      riderLean: 0,
+      grounded: false,
+      justJumped: 0
+    };
+
+    particles = [];
+    popups = [];
+    gameOver = false;
+    timeElapsed = 0;
+    flipCount = 0;
+    airRotation = 0;
+    jumpBuffer = 0;
+    jumpCooldown = 0;
+    lastTime = Date.now();
+    overlay.style.display = 'none';
+    nextBtn.style.display = 'none';
+  }
+
+  lvlBtn.addEventListener('click', function() {
+    currentLevelIdx = (currentLevelIdx + 1) % LEVELS.length;
+    resetGame();
+  });
+  restartBtn.addEventListener('click', resetGame);
+  nextBtn.addEventListener('click', function() {
+    currentLevelIdx = (currentLevelIdx + 1) % LEVELS.length;
+    resetGame();
+  });
+
+  function getSurfaceAt(x) {
+    var bestY = 9999, bestSlope = 0;
+    var t = lvl.track;
+    for (var i = 0; i < t.length - 1; i++) {
+      var p1 = t[i], p2 = t[i + 1];
+      if (x >= p1.x && x <= p2.x) {
+        var u = (x - p1.x) / (p2.x - p1.x);
+        bestY = p1.y + u * (p2.y - p1.y);
+        bestSlope = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+        break;
+      }
+    }
+    for (var j = 0; j < lvl.activeElevators.length; j++) {
+      var el = lvl.activeElevators[j];
+      if (x >= el.x - el.w * 0.5 && x <= el.x + el.w * 0.5) {
+        if (el.y < bestY) {
+          bestY = el.y;
+          bestSlope = 0;
+        }
+      }
+    }
+    return { y: bestY, slope: bestSlope };
+  }
+
+  function endGame(title, sub, won) {
+    if (gameOver) return;
+    gameOver = true;
+    statusTitle.textContent = title;
+    statusSub.textContent = sub;
+    nextBtn.style.display = won ? 'inline-block' : 'none';
+    overlay.style.display = 'flex';
+  }
+
+  function update(dt) {
+    for (var p = particles.length - 1; p >= 0; p--) {
+      var pt = particles[p];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 400 * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) particles.splice(p, 1);
+    }
+    for (var u = popups.length - 1; u >= 0; u--) {
+      popups[u].y -= 35 * dt;
+      popups[u].life -= dt;
+      if (popups[u].life <= 0) popups.splice(u, 1);
+    }
+
+    if (gameOver) return;
+
+    timeElapsed += dt;
+    timerEl.textContent = Math.max(0, timeElapsed).toFixed(1);
+    flipsEl.textContent = flipCount;
+
+    if (jumpBuffer > 0) jumpBuffer -= dt;
+    if (jumpCooldown > 0) jumpCooldown -= dt;
+    if (bike.justJumped > 0) bike.justJumped -= dt;
+
+    for (var e = 0; e < lvl.activeElevators.length; e++) {
+      var el = lvl.activeElevators[e];
+      el.y = el.baseY + Math.sin(timeElapsed * el.speed + el.phase) * el.amp;
+    }
+    for (var c = 0; c < lvl.activeCrushers.length; c++) {
+      var cr = lvl.activeCrushers[c];
+      var wave = Math.sin(timeElapsed * cr.speed + cr.phase);
+      cr.y = cr.baseY + (wave > 0 ? Math.pow(wave, 0.5) : wave) * cr.range;
+    }
+
+    bike.vy += 700 * dt;
+
+    var wheelOffset = 28;
+    var wheelRadius = 15;
+    var restDrop = 17;
+    var maxTravel = 11;
+    var springK = 190;
+    var damping = 16;
+
+    var cos = Math.cos(bike.angle);
+    var sin = Math.sin(bike.angle);
+    var nx = -sin;
+    var ny = cos;
+
+    var rearDrop = restDrop - bike.rearComp;
+    var frontDrop = restDrop - bike.frontComp;
+
+    var rearX = bike.x - cos * wheelOffset + nx * rearDrop;
+    var rearY = bike.y - sin * wheelOffset + ny * rearDrop;
+    var frontX = bike.x + cos * wheelOffset + nx * frontDrop;
+    var frontY = bike.y + sin * wheelOffset + ny * frontDrop;
+
+    var sRear = getSurfaceAt(rearX);
+    var sFront = getSurfaceAt(frontX);
+
+    var rearPen = (rearY + wheelRadius) - sRear.y;
+    var frontPen = (frontY + wheelRadius) - sFront.y;
+
+    var rearOnGround = (bike.justJumped <= 0) && (rearPen >= -2 && rearPen < 36);
+    var frontOnGround = (bike.justJumped <= 0) && (frontPen >= -2 && frontPen < 36);
+    bike.grounded = rearOnGround || frontOnGround;
+
+    // Execute Jump when grounded & buffer active
+    if (bike.grounded && jumpBuffer > 0 && jumpCooldown <= 0) {
+      jumpBuffer = 0;
+      jumpCooldown = 0.55;
+      bike.justJumped = 0.16;
+      bike.grounded = false;
+      bike.vy = -345;
+      bike.vx += 45;
+      bike.rearComp = -2;
+      bike.frontComp = -2;
+      spawnParticles(bike.x, bike.y + 18, lvl.groundTop, 8, 120);
+    }
+
+    if (rearOnGround && rearPen > 0) {
+      bike.rearComp = Math.min(maxTravel, bike.rearComp + rearPen * 0.85);
+      bike.rearVel = 0;
+    } else {
+      var fRear = -springK * bike.rearComp - damping * bike.rearVel;
+      bike.rearVel += fRear * dt;
+      bike.rearComp += bike.rearVel * dt;
+      if (bike.rearComp < -2) { bike.rearComp = -2; bike.rearVel = 0; }
+    }
+
+    if (frontOnGround && frontPen > 0) {
+      bike.frontComp = Math.min(maxTravel, bike.frontComp + frontPen * 0.85);
+      bike.frontVel = 0;
+    } else {
+      var fFront = -springK * bike.frontComp - damping * bike.frontVel;
+      bike.frontVel += fFront * dt;
+      bike.frontComp += bike.frontVel * dt;
+      if (bike.frontComp < -2) { bike.frontComp = -2; bike.frontVel = 0; }
+    }
+
+    var rearForce = Math.max(0, bike.rearComp) * 38;
+    var frontForce = Math.max(0, bike.frontComp) * 38;
+    if (rearOnGround) {
+      bike.vy -= rearForce * dt * 12;
+      bike.vAngle += (rearForce * 0.012) * dt;
+    }
+    if (frontOnGround) {
+      bike.vy -= frontForce * dt * 12;
+      bike.vAngle -= (frontForce * 0.012) * dt;
+    }
+
+    var targetLean = 0;
+    if (bike.grounded) {
+      var slope = (rearOnGround && frontOnGround)
+        ? Math.atan2(sFront.y - sRear.y, frontX - rearX)
+        : (rearOnGround ? sRear.slope : sFront.slope);
+
+      if (input.gas) {
+        bike.vx += Math.cos(slope) * 660 * dt;
+        bike.vy += Math.sin(slope) * 660 * dt;
+        bike.rearComp = Math.min(maxTravel, bike.rearComp + 18 * dt);
+        bike.vAngle -= 1.6 * dt;
+        targetLean = 0.22;
+        if (Math.random() < 0.45) {
+          spawnParticles(rearX, rearY + 12, lvl.groundTop, 1, 90);
+        }
+      }
+      if (input.brake) {
+        bike.vx *= Math.pow(0.06, dt);
+        bike.frontComp = Math.min(maxTravel, bike.frontComp + 22 * dt);
+        bike.vAngle += 1.4 * dt;
+        targetLean = -0.22;
+      }
+
+      bike.vx *= Math.pow(0.68, dt);
+      if (bike.vx > 580) bike.vx = 580;
+      if (bike.vx < -220) bike.vx = -220;
+
+      if (rearOnGround && frontOnGround && !input.left && !input.right) {
+        var diff = slope - bike.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        bike.angle += diff * 10 * dt;
+        bike.vAngle *= 0.65;
+      }
+      airRotation = 0;
+    } else {
+      bike.vx *= Math.pow(0.96, dt);
+    }
+
+    if (input.left) targetLean = -0.42;
+    if (input.right) targetLean = 0.42;
+    bike.riderLean += (targetLean - bike.riderLean) * 12 * dt;
+
+    var rotPower = bike.grounded ? 6.0 : 9.2;
+    if (input.left) bike.vAngle -= rotPower * dt;
+    if (input.right) bike.vAngle += rotPower * dt;
+    if (!input.left && !input.right) bike.vAngle *= Math.pow(0.12, dt);
+
+    bike.vAngle = Math.max(-7.0, Math.min(7.0, bike.vAngle));
+    bike.angle += bike.vAngle * dt;
+
+    if (!bike.grounded) {
+      airRotation += bike.vAngle * dt;
+      if (Math.abs(airRotation) >= Math.PI * 1.85) {
+        flipCount++;
+        timeElapsed = Math.max(0, timeElapsed - 0.5);
+        addPopup(bike.x, bike.y - 50, "FLIP! -0.5s", "#ffeb3b");
+        spawnParticles(bike.x, bike.y, "#ffeb3b", 10, 140);
+        airRotation = 0;
+      }
+    }
+
+    bike.x += bike.vx * dt;
+    bike.y += bike.vy * dt;
+    bike.wheelAngle += (bike.vx * dt) / wheelRadius;
+
+    cos = Math.cos(bike.angle); sin = Math.sin(bike.angle);
+    nx = -sin; ny = cos;
+    rearDrop = restDrop - bike.rearComp;
+    frontDrop = restDrop - bike.frontComp;
+    rearX = bike.x - cos * wheelOffset + nx * rearDrop;
+    rearY = bike.y - sin * wheelOffset + ny * rearDrop;
+    frontX = bike.x + cos * wheelOffset + nx * frontDrop;
+    frontY = bike.y + sin * wheelOffset + ny * frontDrop;
+
+    sRear = getSurfaceAt(rearX);
+    sFront = getSurfaceAt(frontX);
+    if (bike.justJumped <= 0) {
+      if (rearY + wheelRadius > sRear.y && rearY - 30 < sRear.y) {
+        bike.y -= (rearY + wheelRadius - sRear.y);
+        if (bike.vy > 0) bike.vy = 0;
+      }
+      if (frontY + wheelRadius > sFront.y && frontY - 30 < sFront.y) {
+        bike.y -= (frontY + wheelRadius - sFront.y);
+        if (bike.vy > 0) bike.vy = 0;
+      }
+    }
+
+    for (var b = 0; b < lvl.boosts.length; b++) {
+      var bp = lvl.boosts[b];
+      if (Math.abs(bike.x - bp.x) < 34 && Math.abs(bike.y - bp.y) < 34) {
+        bike.vx = Math.max(bike.vx, 720);
+        bike.vy = Math.sin(bp.angle) * 440;
+        addPopup(bp.x, bp.y - 30, "TURBO!", "#00e5ff");
+        spawnParticles(bp.x, bp.y, "#00e5ff", 8, 180);
+      }
+    }
+
+    var headX = bike.x - nx * 34 - cos * 6;
+    var headY = bike.y - ny * 34 - sin * 6;
+    var gHead = getSurfaceAt(headX);
+
+    if (headY + 7 >= gHead.y || bike.y > 540) {
+      spawnParticles(headX, headY, "#ff5722", 18, 200);
+      endGame('WIPEOUT!', bike.y > 540 ? 'You fell into the abyss!' : 'Your rider crashed!', false);
+      return;
+    }
+
+    for (var k = 0; k < lvl.activeCrushers.length; k++) {
+      var cr = lvl.activeCrushers[k];
+      if (Math.abs(bike.x - cr.x) < 32 && Math.abs(bike.y - cr.y) < 36) {
+        spawnParticles(bike.x, bike.y, "#ff1744", 24, 240);
+        endGame('CRUSHED!', 'Watch out for the spike blocks!', false);
+        return;
+      }
+    }
+
+    for (var m = 0; m < lvl.activeBarrels.length; m++) {
+      var bar = lvl.activeBarrels[m];
+      if (!bar.exploded && Math.abs(bike.x - bar.x) < 28 && Math.abs((bike.y + 8) - (bar.y - 16)) < 30) {
+        bar.exploded = true;
+        spawnParticles(bar.x, bar.y - 16, "#ff9800", 28, 280);
+        spawnParticles(bar.x, bar.y - 16, "#ff1744", 16, 200);
+        endGame('KABOOM!', 'You hit an explosive barrel!', false);
+        return;
+      }
+    }
+
+    if (bike.x >= lvl.finishX) {
+      spawnParticles(bike.x, bike.y - 20, "#ffeb3b", 25, 220);
+      endGame('LEVEL COMPLETE!', 'Time: ' + timeElapsed.toFixed(1) + 's  |  Flips: ' + flipCount, true);
+    }
+  }
+
+  function draw() {
+    var grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, lvl.skyTop);
+    grad.addColorStop(1, lvl.skyBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    var camX = bike.x - canvas.width * 0.30;
+    var camY = bike.y - canvas.height * 0.56;
+
+    // Soft clouds & sea/hill horizon
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    for (var cl = 0; cl < 5; cl++) {
+      var cx = ((cl * 260 - camX * 0.15) % (canvas.width + 200) + (canvas.width + 200)) % (canvas.width + 200) - 80;
+      var cy = 65 + (cl % 2) * 35;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+      ctx.arc(cx + 18, cy - 5, 26, 0, Math.PI * 2);
+      ctx.arc(cx + 38, cy, 20, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = currentLevelIdx === 0 ? "rgba(41, 182, 246, 0.45)" : "rgba(0,0,0,0.14)";
+    ctx.beginPath();
+    ctx.moveTo(0, canvas.height);
+    for (var hx = 0; hx <= canvas.width + 100; hx += 100) {
+      var wx = hx + camX * 0.25;
+      var hy = canvas.height * 0.65 + Math.sin(wx * 0.004) * 45;
+      ctx.lineTo(hx, hy);
+    }
+    ctx.lineTo(canvas.width, canvas.height);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(-camX, -camY);
+
+    if (currentLevelIdx > 0) {
+      ctx.fillStyle = currentLevelIdx === 2 ? "#ff3d00" : "#1a237e";
+      ctx.fillRect(-500, 560, 6000, 400);
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(lvl.track[0].x, lvl.track[0].y);
+    for (var i = 1; i < lvl.track.length; i++) {
+      ctx.lineTo(lvl.track[i].x, lvl.track[i].y);
+    }
+    ctx.lineTo(lvl.track[lvl.track.length - 1].x, 1200);
+    ctx.lineTo(lvl.track[0].x, 1200);
+    ctx.closePath();
+    ctx.fillStyle = lvl.groundFill;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(lvl.track[0].x, lvl.track[0].y);
+    for (var j = 1; j < lvl.track.length; j++) {
+      ctx.lineTo(lvl.track[j].x, lvl.track[j].y);
+    }
+    ctx.strokeStyle = lvl.groundTop;
+    ctx.lineWidth = 9;
+    ctx.stroke();
+
+    for (var e = 0; e < lvl.activeElevators.length; e++) {
+      var el = lvl.activeElevators[e];
+      ctx.fillStyle = "#ffb300";
+      ctx.fillRect(el.x - el.w * 0.5, el.y, el.w, 14);
+      ctx.strokeStyle = "#4e342e";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(el.x - el.w * 0.5, el.y, el.w, 14);
+    }
+
+    for (var b = 0; b < lvl.boosts.length; b++) {
+      var bp = lvl.boosts[b];
+      ctx.save();
+      ctx.translate(bp.x, bp.y);
+      ctx.rotate(bp.angle);
+      ctx.fillStyle = "#00e5ff";
+      ctx.fillRect(-24, -4, 48, 8);
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(10, -8); ctx.lineTo(24, 0); ctx.lineTo(10, 8);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (var c = 0; c < lvl.activeCrushers.length; c++) {
+      var cr = lvl.activeCrushers[c];
+      ctx.strokeStyle = "#757575";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(cr.x, cr.y - 220);
+      ctx.lineTo(cr.x, cr.y);
+      ctx.stroke();
+
+      ctx.fillStyle = "#37474f";
+      ctx.fillRect(cr.x - 24, cr.y - 24, 48, 48);
+
+      ctx.fillStyle = "#ff1744";
+      for (var sx = -20; sx <= 12; sx += 16) {
+        ctx.beginPath();
+        ctx.moveTo(cr.x + sx, cr.y + 24);
+        ctx.lineTo(cr.x + sx + 8, cr.y + 36);
+        ctx.lineTo(cr.x + sx + 16, cr.y + 24);
+        ctx.fill();
+      }
+    }
+
+    for (var m = 0; m < lvl.activeBarrels.length; m++) {
+      var bar = lvl.activeBarrels[m];
+      if (bar.exploded) continue;
+      ctx.fillStyle = "#e53935";
+      ctx.fillRect(bar.x - 12, bar.y - 32, 24, 32);
+      ctx.fillStyle = "#ffeb3b";
+      ctx.fillRect(bar.x - 12, bar.y - 20, 24, 6);
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(lvl.finishX, 110, 6, 150);
+    ctx.fillStyle = "#ffeb3b";
+    ctx.fillRect(lvl.finishX + 6, 110, 48, 30);
+    ctx.fillStyle = "#212121";
+    ctx.fillRect(lvl.finishX + 6, 110, 16, 15);
+    ctx.fillRect(lvl.finishX + 38, 110, 16, 15);
+    ctx.fillRect(lvl.finishX + 22, 125, 16, 15);
+
+    // Draw Motocross Rider & Orange Dirt Bike matching reference art
+    drawMotocrossRig(bike);
+
+    for (var p = 0; p < particles.length; p++) {
+      var pt = particles[p];
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
+    }
+    ctx.globalAlpha = 1.0;
+
+    ctx.font = "bold 18px sans-serif";
+    ctx.textAlign = "center";
+    for (var u = 0; u < popups.length; u++) {
+      var pop = popups[u];
+      ctx.globalAlpha = Math.min(1, pop.life);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
+    }
+    ctx.globalAlpha = 1.0;
+
+    ctx.restore();
+  }
+
+  function drawMotocrossRig(b) {
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.angle);
+
+    var rearY = 17 - b.rearComp;
+    var frontY = 17 - b.frontComp;
+
+    // 1. Silver Rear Swingarm & Muffler
+    ctx.strokeStyle = "#b0bec5";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-6, 5);
+    ctx.lineTo(-28, rearY);
+    ctx.stroke();
+
+    // Silencer exhaust pipe (rear left)
+    ctx.fillStyle = "#cfd8dc";
+    ctx.strokeStyle = "#455a64";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-8, 3);
+    ctx.lineTo(-30, 1);
+    ctx.lineTo(-30, 8);
+    ctx.lineTo(-8, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 2. Front Telescopic Fork (orange upper, silver lower)
+    ctx.strokeStyle = "#f4511e";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(14, -10);
+    ctx.lineTo(22, (frontY - 10) * 0.55);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#eceff1";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(22, (frontY - 10) * 0.55);
+    ctx.lineTo(28, frontY);
+    ctx.stroke();
+
+    // Front orange fender
+    ctx.fillStyle = "#ff5722";
+    ctx.beginPath();
+    ctx.moveTo(18, -11);
+    ctx.quadraticCurveTo(32, -13, 37, -6);
+    ctx.lineTo(34, -3);
+    ctx.quadraticCurveTo(28, -8, 18, -7);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Rider (Orange suit, lime-green knee guard & boot, helmet + green goggle strap)
+    ctx.save();
+    ctx.translate(-5, -3);
+    ctx.rotate(b.riderLean);
+
+    // Leg (thigh & shin in orange, knee guard & boot in lime green)
+    ctx.strokeStyle = "#f4511e";
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(0, 2);
+    ctx.lineTo(10, 6);
+    ctx.lineTo(5, 14);
+    ctx.stroke();
+
+    // Lime green knee pad
+    ctx.fillStyle = "#76ff03";
+    ctx.beginPath();
+    ctx.arc(10, 6, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lime green motocross boot on peg
+    ctx.fillStyle = "#76ff03";
+    ctx.strokeStyle = "#212121";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(2, 11);
+    ctx.lineTo(11, 11);
+    ctx.lineTo(13, 15);
+    ctx.lineTo(1, 15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Torso (orange jersey)
+    ctx.fillStyle = "#ff5722";
+    ctx.strokeStyle = "#212121";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-5, 3);
+    ctx.lineTo(-3, -15);
+    ctx.lineTo(7, -14);
+    ctx.lineTo(5, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Arm reaching to handlebars
+    ctx.strokeStyle = "#ff5722";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(3, -12);
+    ctx.lineTo(19, -8);
+    ctx.stroke();
+
+    // Glove (lime/white accent)
+    ctx.fillStyle = "#76ff03";
+    ctx.beginPath();
+    ctx.arc(20, -8, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Motocross Helmet (orange shell + peak visor)
+    ctx.fillStyle = "#ff5722";
+    ctx.strokeStyle = "#212121";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(1, -23, 10.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Helmet visor peak
+    ctx.fillStyle = "#e64a19";
+    ctx.beginPath();
+    ctx.moveTo(6, -29);
+    ctx.lineTo(17, -26);
+    ctx.lineTo(9, -23);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Lime-green goggle strap & eye opening
+    ctx.fillStyle = "#76ff03";
+    ctx.fillRect(-9.5, -26, 19, 4.5);
+    ctx.fillStyle = "#263238";
+    ctx.fillRect(3, -25, 6.5, 3.5);
+
+    ctx.restore();
+
+    // 4. Orange Dirt Bike Tank, Seat & Engine Block
+    ctx.fillStyle = "#ff5722";
+    ctx.strokeStyle = "#212121";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-20, 1);
+    ctx.lineTo(-10, -4);
+    ctx.lineTo(5, -3);
+    ctx.lineTo(16, -11);
+    ctx.lineTo(19, -4);
+    ctx.lineTo(6, 4);
+    ctx.lineTo(-14, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Engine case
+    ctx.fillStyle = "#ff7043";
+    ctx.fillRect(-3, 2, 12, 8);
+    ctx.strokeRect(-3, 2, 12, 8);
+
+    // 5. Wheels with Knobby Tires & Light Spokes
+    drawKnobbyWheel(-28, rearY, 15, b.wheelAngle);
+    drawKnobbyWheel(28, frontY, 15, b.wheelAngle);
+
+    ctx.restore();
+  }
+
+  function drawKnobbyWheel(x, y, r, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+
+    // Outer knobby tire
+    ctx.fillStyle = "#263238";
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tire knobs around rim
+    ctx.fillStyle = "#37474f";
+    for (var i = 0; i < 12; i++) {
+      var a = (i / 12) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.fillRect(-2, -r - 1.5, 4, 3);
+      ctx.restore();
+    }
+
+    // Silver rim & hub
+    ctx.strokeStyle = "#eceff1";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 4, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Spokes
+    ctx.strokeStyle = "#cfd8dc";
+    ctx.lineWidth = 1.5;
+    for (var s = 0; s < 4; s++) {
+      var sa = (s * Math.PI) / 4;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(sa) * -(r - 4), Math.sin(sa) * -(r - 4));
+      ctx.lineTo(Math.cos(sa) * (r - 4), Math.sin(sa) * (r - 4));
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = "#90a4ae";
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function loop() {
+    var now = Date.now();
+    var dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    update(dt);
+    draw();
+    window.requestAnimationFrame(loop);
+  }
+
+  resetGame();
+  loop();
+})();
+</script>
+</body>
+</html>
